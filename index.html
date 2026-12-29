@@ -1,8 +1,9 @@
 <!doctype html>
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Lift log">
+<meta name="apple-mobile-web-app-title" content="Zenkai">
 <meta charset="utf-8">
-<title>Lift log: Day A / Day B</title>
+<title>Zenkai</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="claude:search" content="A workout tracker for a two-day strength split. Log weight and reps for each set, time your rest, and see progress charts and session history.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
@@ -33,7 +34,7 @@ label{display:block}label input,label select{width:100%}.flash{animation:f .5s 6
 [hidden]{display:none!important}
 </style>
 <main>
-<h1>Lift log</h1>
+<h1>Zenkai</h1>
 <small id="status">Loading your log…</small>
 <nav id="tabs"></nav>
 <div id="view"></div>
@@ -54,7 +55,10 @@ let P=load('ll-plan',null)||defaults(),undo=null;
 const clock=t=>`${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}`;
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const sorted=()=>[...logs].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
-const nextDay=()=>sorted().at(-1)?.day==='A'?'B':'A';
+const days=()=>Object.keys(P).filter(k=>/^[A-Z]$/.test(k)).sort();
+const allEx=()=>days().flatMap(d=>P[d]);
+const label=(d,l)=>P.names?.[d]||l?.dayName||'Day '+d;
+const nextDay=()=>{const k=days(),i=k.indexOf(sorted().reverse().find(l=>k.includes(l.day))?.day);return k[(i+1)%k.length]};
 const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 const last=n=>sorted().reverse().map(l=>l.ex[n]).find(Boolean);
 const conv=(w,from)=>!from||from===unit?w:+(w*(unit==='lb'?2.20462:0.453592)).toFixed(1);
@@ -63,7 +67,8 @@ const lastSets=n=>{const l=sorted().reverse().find(l=>l.ex[n]&&l.id!==draft.id);
 const planned=(name,n)=>draft.n?.[name]??n;
 const volume=sets=>sets.reduce((t,x)=>t+x.w*(x.r+(x.r2||0)),0);
 const score=(sets,m)=>Math.max(...sets.map(x=>m||!x.w?(x.w||x.r):x.w*(1+x.r/30)));
-const fmt=s=>s.map(x=>`${x.w}×${x.r}${x.r2!=null?'+'+x.r2:''}`).join(', ');
+const ladder=(lo,c)=>c>=lo?(lo+c)*(c-lo+1)/2:0;
+const fmt=s=>s.map(x=>`${x.w}×${x.c!=null?'cluster '+x.c:x.r+(x.r2!=null?'+'+x.r2:'')}`).join(', ');
 
 let end=0,tick,ac;
 function beep(){try{[0,.3,.6].forEach(t=>{const o=ac.createOscillator();o.connect(ac.destination);o.frequency.value=880;o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.18)})}catch{}}
@@ -72,27 +77,27 @@ function rest(sec){try{ac??=new(window.AudioContext||window.webkitAudioContext)(
 document.addEventListener('visibilitychange',check);
 $('timer').onclick=()=>{end=0;clearInterval(tick);$('timer').hidden=true};
 function render(){
- day=draft.day||day||nextDay();
- document.documentElement.style.setProperty('--c',day==='A'?'var(--a)':'var(--b)');
+ day=draft.day||day;if(!P[day]){draft={};day=nextDay()}
+ document.documentElement.style.setProperty('--c',['var(--a)','var(--b)','var(--go)'][days().indexOf(day)%3]);
  $('tabs').replaceChildren(...['Train','Progress','History','Plan'].map(n=>{const b=el('button',{textContent:n,onclick:()=>{tab=n;msg='';render()}});b.setAttribute('aria-pressed',tab===n);return b}));
  const v=$('view');v.replaceChildren();
  ({Train:train,Progress:progress,History:hist,Plan:plan})[tab](v);
 }
 function train(v){
- const days=['A','B'].map(d=>{const b=el('button',{className:'grow',textContent:'Day '+d+(d===nextDay()?' (next)':''),onclick:()=>{if(d===day)return;if(Object.keys(draft.v||{}).length){msg='Save or clear this workout before switching days.'}else{day=d;draft={}}render()}});b.setAttribute('aria-pressed',day===d);return b});
+ const tabs=days().map(d=>{const b=el('button',{className:'grow',textContent:label(d)+(d===nextDay()?' (next)':''),onclick:()=>{if(d===day)return;if(Object.keys(draft.v||{}).length){msg='Save or clear this workout before switching days.'}else{day=d;draft={}}render()}});b.setAttribute('aria-pressed',day===d);return b});
  const date=el('input',{type:'date',value:draft.date||today(),onchange:e=>{draft.date=e.target.value;save('ll-draft',draft)}});
  date.setAttribute('aria-label','Workout date');
  const u=el('button',{textContent:unit,title:'Switch kg or lb label',onclick:()=>{unit=unit==='kg'?'lb':'kg';save('ll-unit',unit);render()}});
- v.append(el('div',{className:'row'},...days),el('div',{className:'row',style:'margin-top:8px'},date,u),el('p',{className:'tip',textContent:msg}));
+ v.append(el('div',{className:'row',style:'flex-wrap:wrap'},...tabs),el('div',{className:'row',style:'margin-top:8px'},date,u),el('p',{className:'tip',textContent:msg}));
  P[day].forEach(({name,n,lo,hi,type,rest:sec,note})=>{
-  const prev=lastSets(name),m=type===M,cnt=planned(name,n),restFor=sec||(cnt>=3?180:120),up=prev&&prev.length>=cnt&&prev.every(x=>x.r>=hi&&(!m||x.r2>=hi)),inc=unit==='kg'?2.5:5;
-  const c=el('section',{},el('h2',{textContent:name}),el('small',{textContent:m?`${cnt} × (${lo}–${hi} + ${lo}–${hi}), 15s mini-rest, rest ${clock(restFor)}`:`${cnt} × ${lo}–${hi}, rest ${clock(restFor)}`+(note?'. '+note:'')}),el('div',{style:'font-weight:600;font-size:1.1rem;margin-top:4px',textContent:prev?`Heaviest last time: ${Math.max(...prev.map(x=>x.w))} ${unit}`:''}),el('div',{className:'mute',textContent:prev?'Last: '+fmt(prev):'First time: pick a comfortable weight'}));
+  const prev=lastSets(name),m=type===M,cnt=planned(name,n),restFor=sec||(cnt>=3?180:120),up=prev&&prev.length>=cnt&&prev.every(x=>m?x.c>=hi:x.r>=hi),inc=unit==='kg'?2.5:5;
+  const c=el('section',{},el('h2',{textContent:name}),el('small',{textContent:m?`${cnt} × ${lo}–${hi} cluster, 15s mini-rest, rest ${clock(restFor)}. Enter the last number you completed; leave blank if you missed ${lo}`:`${cnt} × ${lo}–${hi}, rest ${clock(restFor)}`+(note?'. '+note:'')}),el('div',{style:'font-weight:600;font-size:1.1rem;margin-top:4px',textContent:prev?`Heaviest last time: ${Math.max(...prev.map(x=>x.w))} ${unit}`:''}),el('div',{className:'mute',textContent:prev?'Last: '+fmt(prev):'First time: pick a comfortable weight'}));
   if(up)c.append(el('div',{className:'tip',textContent:`Top of range on every set. Add weight today. Copy last adds ${inc} ${unit}.`}));
-  const sum=el('div',{className:'mute'}),live=()=>{let reps=0,vol=0;for(let i=0;i<cnt;i++){const g=k=>+(draft.v?.[`${name}|${i}|${k}`]||0),x=g('r')+g('r2');reps+=x;vol+=x*g('w')}sum.textContent=reps?`Today: ${reps} reps, ${Math.round(vol).toLocaleString()} ${unit} volume`:''};
-  const keys=m?['w','r','r2']:['w','r'];
+  const sum=el('div',{className:'mute'}),live=()=>{let reps=0,vol=0;for(let i=0;i<cnt;i++){const g=k=>+(draft.v?.[`${name}|${i}|${k}`]||0),x=m?ladder(lo,g('c')):g('r');reps+=x;vol+=x*g('w')}sum.textContent=reps?`Today: ${reps} reps, ${Math.round(vol).toLocaleString()} ${unit} volume`:''};
+  const keys=m?['w','c']:['w','r'];
   for(let i=0;i<cnt;i++){
    const row=el('div',{className:'set'},el('small',{textContent:'Set '+(i+1)}));row.style.setProperty('--n',keys.length);
-   keys.forEach(k=>{const id=`${name}|${i}|${k}`,label=k==='w'?unit:k==='r'?'reps':'+ reps';
+   keys.forEach(k=>{const id=`${name}|${i}|${k}`,label=k==='w'?unit:k==='c'?`reached (${lo}–${hi})`:'reps';
     const inp=el('input',{type:'number',min:0,step:'any',inputMode:k==='w'?'decimal':'numeric',value:draft.v?.[id]??'',placeholder:prev?.[i]?.[k]??label,oninput:e=>{draft.day=day;draft.date=date.value;draft.v??={};if(e.target.value==='')delete draft.v[id];else draft.v[id]=e.target.value;save('ll-draft',draft);live()}});
     inp.setAttribute('aria-label',`${name} set ${i+1} ${label}`);row.append(inp)});
    c.append(row)}
@@ -101,7 +106,7 @@ function train(v){
   btns.append(el('button',{className:'grow',textContent:'Rest '+clock(restFor),onclick:()=>rest(restFor)}));
   const setN=k=>{draft.day=day;draft.n??={};draft.n[name]=k;for(const id in draft.v||{}){const[e,i]=id.split('|');if(e===name&&+i>=k)delete draft.v[id]}save('ll-draft',draft);render()};
   const more=el('div',{className:'row',style:'margin-top:8px'},el('button',{className:'grow',textContent:'− Set',disabled:cnt<=1,onclick:()=>setN(cnt-1)}),el('button',{className:'grow',textContent:'+ Set',disabled:cnt>=8,onclick:()=>setN(cnt+1)}));
-  if(prev)more.append(el('button',{className:'grow',textContent:'Copy last',onclick:()=>{draft.day=day;draft.v??={};prev.slice(0,cnt).forEach((x,i)=>keys.forEach(k=>draft.v[`${name}|${i}|${k}`]=String(k==='w'&&up&&x.w?+(x.w+inc).toFixed(1):x[k]??0)));save('ll-draft',draft);render()}}));
+  if(prev)more.append(el('button',{className:'grow',textContent:'Copy last',onclick:()=>{draft.day=day;draft.v??={};prev.slice(0,cnt).forEach((x,i)=>keys.forEach(k=>x[k]!=null&&(draft.v[`${name}|${i}|${k}`]=String(k==='w'&&up&&x.w?+(x.w+inc).toFixed(1):x[k]))));save('ll-draft',draft);render()}}));
   live();c.append(sum,btns,more);v.append(c)});
  v.append(el('small',{textContent:'Grey numbers show last time and are not saved unless you type them.'}),
   el('button',{className:'big',textContent:'Save workout',onclick:finish}),
@@ -109,9 +114,9 @@ function train(v){
 }
 async function finish(){
  const ex={};
- for(const{name,n,type}of P[day]){const sets=[];for(let i=0;i<planned(name,n);i++){const g=k=>draft.v?.[`${name}|${i}|${k}`];if(g('r')===undefined){if(g('w')!==undefined){msg=`${name}, set ${i+1}: add the reps, then save.`;render();return}continue}const x={w:+(g('w')||0),r:+g('r')};if(type===M)x.r2=+(g('r2')||0);sets.push(x)}if(sets.length)ex[name]=sets}
+ for(const{name,n,type,lo,hi}of P[day]){const sets=[];for(let i=0;i<planned(name,n);i++){const g=k=>draft.v?.[`${name}|${i}|${k}`];const q=type===M?'c':'r';if(g(q)===undefined){if(g('w')!==undefined){msg=`${name}, set ${i+1}: add ${type===M?'the number you reached':'the reps'}, then save.`;render();return}continue}const x={w:+(g('w')||0),r:+g(q)};if(type===M){const c=+g('c');if(!Number.isInteger(c)||c<lo||c>hi){msg=`${name}, set ${i+1}: enter a whole number from ${lo} to ${hi}.`;render();return}x.c=c;x.r=ladder(lo,c)}sets.push(x)}if(sets.length)ex[name]=sets}
  if(!Object.keys(ex).length){msg='Enter reps for at least one set, then save.';render();return}
- const log={id:draft.id||'w'+Date.now(),date:draft.date||today(),day,unit,ex};
+ const log={id:draft.id||'w'+Date.now(),date:draft.date||today(),day,dayName:label(day),unit,ex};
  const old=logs.find(l=>l.id===log.id);if(old)for(const[k,x]of Object.entries(old.ex))if(!P[day].some(e=>e.name===k))ex[k]=inUnit(x,old.unit);
  const before=logs.filter(l=>l.id!==log.id);
  const prs=P[day].filter(({name:n,type:t})=>{const h=before.filter(l=>l.ex[n]);return ex[n]&&h.length&&score(ex[n],t===M)>Math.max(...h.map(l=>score(inUnit(l.ex[n],l.unit),t===M)))+.05}).map(x=>x.name);
@@ -125,10 +130,12 @@ async function undoSave(){const{log,old,draft:d}=undo;logs=logs.filter(l=>l.id!=
 function savePlan(){save('ll-plan',P);col?.doc('config').set({id:'config',P}).catch(()=>{msg='Plan saved on this device only.';render()})}
 function plan(v){
  v.append(el('p',{className:'tip',textContent:msg}),el('small',{textContent:'Rest “Auto” is 3 min for 3 or more sets, 2 min for fewer.'}));
- ['A','B'].forEach(d=>{v.append(el('h2',{textContent:'Day '+d}));
+ days().forEach(d=>{const nm=el('input',{value:label(d),onchange:()=>{P.names??={};P.names[d]=nm.value.replace(/[|,"]/g,'').trim().slice(0,20);savePlan();render()}});nm.setAttribute('aria-label',`Name of day ${d}`);
+  const rm=el('button',{textContent:'Remove day',disabled:days().length<2,onclick:()=>{if(rm.textContent==='Remove day'){rm.textContent='Tap again to remove';return}delete P[d];delete P.names?.[d];savePlan();render()}});
+  v.append(el('h2',{textContent:label(d),style:'margin-top:18px'}),el('div',{className:'row'},el('label',{className:'grow'},el('small',{textContent:'day name'}),nm),rm));
   P[d].forEach((e,i)=>{
    const field=(label,key,node)=>{node.value=e[key];node.setAttribute('aria-label',`${e.name} ${label}`);node.onchange=async()=>{let val=node.value;
-     if(key==='name'){val=val.replace(/[|,"]/g,'').trim().replace(/^[=+@-]+/,'');if(!val||[...P.A,...P.B].some(x=>x!==e&&x.name===val)||logs.some(l=>val!==e.name&&l.ex[val])){msg='Use a new, unused name.';render();return}
+     if(key==='name'){val=val.replace(/[|,"]/g,'').trim().replace(/^[=+@-]+/,'');if(!val||allEx().some(x=>x!==e&&x.name===val)||logs.some(l=>val!==e.name&&l.ex[val])){msg='Use a new, unused name.';render();return}
       const from=e.name;for(const l of logs)if(l.ex[from]){l.ex[val]=l.ex[from];delete l.ex[from];col?.doc(l.id).set(l).catch(()=>{})}save('ll-logs',logs)}
      else if(key!=='type'&&key!=='note')val=Math.max(key==='rest'?0:1,Math.min(key==='n'?8:600,Math.round(+val)||0));
      e[key]=val;if(e.lo>e.hi)e.hi=e.lo;msg='';savePlan();render()};return el('label',{className:'grow'},el('small',{textContent:label}),node)};
@@ -139,19 +146,20 @@ function plan(v){
    v.append(el('section',{},row(field('name','name',el('input'))),row(field('sets','n',num()),field('min reps','lo',num()),field('max reps','hi',num())),
     row(field('set type','type',pick([[S,'Straight'],[M,'Cluster']])),field('rest','rest',pick([[0,'Auto'],[180,'3:00'],[120,'2:00'],[90,'1:30']]))),row(field('weight note','note',el('input'))),
     row(move('↑',-1,i===0),move('↓',1,i===P[d].length-1),del)))});
-  v.append(el('button',{className:'big',textContent:'Add exercise to Day '+d,onclick:()=>{let k=1;while([...P.A,...P.B].some(x=>x.name==='New exercise '+k))k++;P[d].push(obj(['New exercise '+k,3,8,12,S,0,'']));savePlan();render()}}))});
+  v.append(el('button',{className:'big',textContent:'Add exercise to '+label(d),onclick:()=>{let k=1;while(allEx().some(x=>x.name==='New exercise '+k))k++;P[d].push(obj(['New exercise '+k,3,8,12,S,0,'']));savePlan();render()}}))});
+ v.append(el('button',{textContent:'+ Add a day',style:'display:block;width:100%;margin:12px 0',onclick:()=>{const k=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(x=>!P[x]&&!logs.some(l=>l.day===x));if(!k)return;let n=1;while(allEx().some(x=>x.name==='New exercise '+n))n++;P[k]=[obj(['New exercise '+n,3,8,12,S,0,''])];savePlan();render()}}));
  const reset=el('button',{textContent:'Reset to default',style:'margin-top:16px',onclick:()=>{if(reset.textContent[0]!=='T'){reset.textContent='Tap again to reset the plan';return}P=defaults();savePlan();render()}});
  v.append(reset);
 }
 async function backup(){try{await dl.save({filename:`lift-log-backup-${today()}.json`,data:JSON.stringify({logs,P})})}catch{msg='Backup did not finish.';render()}}
-async function restore(file){try{const b=JSON.parse(await file.text());const ok=b.logs.filter(l=>/^w\d+$/.test(l.id)&&/^[AB]$/.test(l.day)&&/^\d{4}-\d\d-\d\d$/.test(l.date)&&Object.values(l.ex).every(Array.isArray));
- const ids=new Set(ok.map(l=>l.id));logs=[...logs.filter(l=>!ids.has(l.id)),...ok];save('ll-logs',logs);if(b.P?.A&&b.P?.B){P=b.P;savePlan()}for(const l of ok)await col?.doc(l.id).set(l);msg=`Restored ${ok.length} workouts.`}catch{msg='Could not restore all of that file.'}render()}
+async function restore(file){try{const b=JSON.parse(await file.text());const ok=b.logs.filter(l=>/^w\d+$/.test(l.id)&&/^[A-Z]$/.test(l.day)&&/^\d{4}-\d\d-\d\d$/.test(l.date)&&Object.values(l.ex).every(Array.isArray));
+ const ids=new Set(ok.map(l=>l.id));logs=[...logs.filter(l=>!ids.has(l.id)),...ok];save('ll-logs',logs);if(b.P&&Object.keys(b.P).some(k=>/^[A-Z]$/.test(k))){P=b.P;savePlan()}for(const l of ok)await col?.doc(l.id).set(l);msg=`Restored ${ok.length} workouts.`}catch{msg='Could not restore all of that file.'}render()}
 let dl={save:async({filename,data})=>{const f=new File([data],filename,{type:'application/json'});
  if(navigator.canShare?.({files:[f]}))return navigator.share({files:[f]});
  const a=el('a',{href:URL.createObjectURL(f),download:filename});document.body.append(a);a.click();a.remove()}};
 async function exportCsv(){
- const rows=[['Date','Day','Exercise','Set','Weight','Unit','Reps','Extra reps','Volume']];
- sorted().forEach(l=>Object.entries(l.ex).forEach(([n,sets])=>sets.forEach((x,i)=>rows.push([l.date,l.day,n,i+1,x.w,l.unit||unit,x.r,x.r2??'',+volume([x]).toFixed(1)]))));
+ const rows=[['Date','Day','Exercise','Set','Weight','Unit','Reps','Cluster reached','Volume']];
+ sorted().forEach(l=>Object.entries(l.ex).forEach(([n,sets])=>sets.forEach((x,i)=>rows.push([l.date,l.day,n,i+1,x.w,l.unit||unit,x.r+(x.r2||0),x.c??'',+volume([x]).toFixed(1)]))));
  try{await dl.save({filename:`lift-log-${today()}.csv`,data:'\ufeff'+rows.map(r=>r.join(',')).join('\r\n')})}catch{msg='Export did not finish. Try again.';render()}
 }
 function chart(c,vals){
@@ -162,10 +170,10 @@ function chart(c,vals){
 function progress(v){
  const s=sorted(),mon=new Date();mon.setDate(mon.getDate()-(mon.getDay()+6)%7);
  const wk=s.filter(l=>l.date>=new Date(mon-mon.getTimezoneOffset()*6e4).toISOString().slice(0,10)).length;
- v.append(el('p',{className:'tip',textContent:msg}),...(undo?[el('button',{textContent:'Undo save',onclick:undoSave})]:[]),el('section',{},el('h2',{textContent:`${s.length} workouts logged, ${wk} this week`}),el('small',{textContent:s.length?`Since ${s[0].date}. Next up: Day ${nextDay()}.`:'Save your first workout and your trends appear here.'})));
+ v.append(el('p',{className:'tip',textContent:msg}),...(undo?[el('button',{textContent:'Undo save',onclick:undoSave})]:[]),el('section',{},el('h2',{textContent:`${s.length} workouts logged, ${wk} this week`}),el('small',{textContent:s.length?`Since ${s[0].date}. Next up: ${label(nextDay())}.`:'Save your first workout and your trends appear here.'})));
  const total=l=>Object.values(l.ex).reduce((t,x)=>t+volume(inUnit(x,l.unit)),0);
- ['A','B'].forEach(d=>{const h=s.filter(l=>l.day===d);if(!h.length)return;const c=el('section',{},el('h2',{textContent:`Day ${d} total lifted`}),el('div',{textContent:`Latest: ${Math.round(total(h.at(-1))).toLocaleString()} ${unit}`}),el('small',{textContent:'Weight × reps across all sets'}));chart(c,h.map(total));v.append(c)});
- [...new Set([...P.A,...P.B].map(e=>e.name).concat(s.flatMap(l=>Object.keys(l.ex))))].forEach(name=>{
+ [...new Set(s.map(l=>l.day))].sort().forEach(d=>{const h=s.filter(l=>l.day===d);if(!h.length)return;const c=el('section',{},el('h2',{textContent:`${label(d,h.at(-1))} total lifted`}),el('div',{textContent:`Latest: ${Math.round(total(h.at(-1))).toLocaleString()} ${unit}`}),el('small',{textContent:'Weight × reps across all sets'}));chart(c,h.map(total));v.append(c)});
+ [...new Set(allEx().map(e=>e.name).concat(s.flatMap(l=>Object.keys(l.ex))))].forEach(name=>{
   const h=s.filter(l=>l.ex[name]);if(!h.length)return;
   const m=h.some(l=>l.ex[name].some(x=>x.r2!=null)),sets=h.map(l=>inUnit(l.ex[name],l.unit)),vals=sets.map(x=>score(x,m));
   const first=vals[0],now=vals.at(-1),d=now-first;
@@ -185,8 +193,8 @@ function hist(v){
   const del=el('button',{textContent:'Delete',onclick:async()=>{if(del.textContent==='Delete'){del.textContent='Tap again to delete';return}
    if(col){try{await col.doc(l.id).delete()}catch{del.textContent='Delete failed, try again';return}}
    logs=logs.filter(x=>x.id!==l.id);save('ll-logs',logs);render()}});
-  v.append(el('section',{},el('h2',{textContent:`${l.date}, Day ${l.day}`}),...Object.entries(l.ex).map(([n,s])=>el('div',{},n+': ',el('small',{textContent:fmt(s)+' '+(l.unit||'')}))),del,' ',el('button',{textContent:'Edit',onclick:()=>{if(Object.keys(draft.v||{}).length){msg='Save or clear your current workout first.';render();return}
-   draft={id:l.id,day:l.day,date:l.date,v:{},n:{}};for(const[n,sets]of Object.entries(l.ex)){const base=(P[l.day].find(x=>x.name===n)?.n||1);draft.n[n]=Math.max(base,sets.length);inUnit(sets,l.unit).forEach((x,i)=>['w','r','r2'].forEach(k=>{if(x[k]!=null)draft.v[`${n}|${i}|${k}`]=String(x[k])}))}
+  v.append(el('section',{},el('h2',{textContent:`${l.date}, ${label(l.day,l)}`}),...Object.entries(l.ex).map(([n,s])=>el('div',{},n+': ',el('small',{textContent:fmt(s)+' '+(l.unit||'')}))),del,' ',el('button',{textContent:'Edit',onclick:()=>{if(!P[l.day]){msg='That day was removed from your plan, so it cannot be edited.';render();return}if(Object.keys(draft.v||{}).length){msg='Save or clear your current workout first.';render();return}
+   draft={id:l.id,day:l.day,date:l.date,v:{},n:{}};for(const[n,sets]of Object.entries(l.ex)){const base=(P[l.day].find(x=>x.name===n)?.n||1);draft.n[n]=Math.max(base,sets.length);inUnit(sets,l.unit).forEach((x,i)=>['w','r','c'].forEach(k=>{if(x[k]!=null)draft.v[`${n}|${i}|${k}`]=String(x[k])}))}
    save('ll-draft',draft);tab='Train';msg='Editing '+l.date+'. Save to update it.';render()}})))});
 }
 render();
