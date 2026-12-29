@@ -1,0 +1,215 @@
+<!doctype html>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lift log">
+<meta charset="utf-8">
+<title>Lift log: Day A / Day B</title>
+<meta name="claude:search" content="A workout tracker for a two-day strength split. Log weight and reps for each set, time your rest, and see progress charts and session history.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f2;--card:#fff;--ink:#17191d;--mute:#5d6570;--line:#d5dae0;--a:#1d5fd1;--b:#c4302b;--go:#1c7c45;--c:var(--a);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14161a;--card:#1f2228;--ink:#edeff2;--mute:#a0a8b4;--line:#353a43;--a:#6c9dff;--b:#ff7a72;--go:#5ccb8a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#14161a;--card:#1f2228;--ink:#edeff2;--mute:#a0a8b4;--line:#353a43;--a:#6c9dff;--b:#ff7a72;--go:#5ccb8a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:14px 14px 90px}
+h1,h2{font-family:'Barlow Condensed',sans-serif;margin:0}
+h1{font-size:2.2rem;color:var(--c)}h2{font-size:1.35rem}
+nav,.row{display:flex;gap:8px;align-items:center}
+nav{margin:10px 0}nav button,.row>.grow{flex:1}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;min-width:0}
+button{font-weight:600;cursor:pointer}
+button[aria-pressed=true]{background:var(--c);border-color:var(--c);color:var(--bg)}
+section{background:var(--card);border-left:6px solid var(--c);border-radius:4px 12px 12px 4px;padding:12px;margin:12px 0}
+small,.mute{color:var(--mute)}
+.set{display:grid;grid-template-columns:44px repeat(var(--n),1fr);gap:6px;margin-top:6px;align-items:center}
+.set input{width:100%;background:var(--bg);text-align:center}
+.tip{color:var(--go);font-weight:600}
+.big{width:100%;background:var(--c);color:var(--bg);border:0;padding:14px;font-size:1.1rem}
+#timer{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:var(--bg);text-align:center;font-size:1.4rem;font-weight:600;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px));cursor:pointer}
+svg{width:100%;height:80px;display:block;margin-top:6px}
+label{display:block}label input,label select{width:100%}.flash{animation:f .5s 6 alternate}@keyframes f{to{background:var(--go)}}
+[hidden]{display:none!important}
+</style>
+<main>
+<h1>Lift log</h1>
+<small id="status">Loading your log…</small>
+<nav id="tabs"></nav>
+<div id="view"></div>
+</main>
+<div id="timer" hidden></div>
+<script>
+const S='s',M='m';
+const H='Weight per hand',T='Total weight';
+const DEF={A:[["Trap bar deadlift",3,6,10,S,0,T],["Dumbbell bench press",3,8,12,S,0,H],["Lat pulldown",3,8,10,S,0,''],["Barbell military press",2,8,12,S,0,T],["Pec deck",2,4,7,M,0,'']],
+B:[["Iso-lateral leg press",3,8,12,S,0,'Weight per side'],["Incline dumbbell bench press",3,8,12,S,0,H],["Seated row",3,8,12,S,0,''],["Hamstring curl (seated preferred)",2,4,7,M,0,''],["Dumbbell lateral raise",2,4,7,M,0,H],["Hammer curl (optional)",2,4,7,M,0,H],["Tricep extension (optional)",2,4,7,M,0,'']]};
+const obj=a=>({name:a[0],n:a[1],lo:a[2],hi:a[3],type:a[4],rest:a[5],note:a[6]});
+const defaults=()=>({A:DEF.A.map(obj),B:DEF.B.map(obj)});
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+let logs=load('ll-logs',[]),draft=load('ll-draft',{}),unit=load('ll-unit','kg'),tab='Train',day,col=null,msg='';
+let P=load('ll-plan',null)||defaults(),undo=null;
+const clock=t=>`${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}`;
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const sorted=()=>[...logs].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+const nextDay=()=>sorted().at(-1)?.day==='A'?'B':'A';
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+const last=n=>sorted().reverse().map(l=>l.ex[n]).find(Boolean);
+const conv=(w,from)=>!from||from===unit?w:+(w*(unit==='lb'?2.20462:0.453592)).toFixed(1);
+const inUnit=(sets,from)=>sets?.map(x=>({...x,w:conv(x.w,from)}));
+const lastSets=n=>{const l=sorted().reverse().find(l=>l.ex[n]&&l.id!==draft.id);return l&&inUnit(l.ex[n],l.unit)};
+const planned=(name,n)=>draft.n?.[name]??n;
+const volume=sets=>sets.reduce((t,x)=>t+x.w*(x.r+(x.r2||0)),0);
+const score=(sets,m)=>Math.max(...sets.map(x=>m||!x.w?(x.w||x.r):x.w*(1+x.r/30)));
+const fmt=s=>s.map(x=>`${x.w}×${x.r}${x.r2!=null?'+'+x.r2:''}`).join(', ');
+
+let end=0,tick,ac;
+function beep(){try{[0,.3,.6].forEach(t=>{const o=ac.createOscillator();o.connect(ac.destination);o.frequency.value=880;o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.18)})}catch{}}
+function check(){if(!end)return;const l=Math.ceil((end-Date.now())/1000),t=$('timer');if(l<=0){end=0;clearInterval(tick);t.textContent='Rest done. Go! (tap to close)';t.classList.add('flash');beep()}else t.textContent=`Rest ${clock(l)} (tap to close)`}
+function rest(sec){try{ac??=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch{}end=Date.now()+sec*1000;clearInterval(tick);const t=$('timer');t.hidden=false;t.classList.remove('flash');check();tick=setInterval(check,250)}
+document.addEventListener('visibilitychange',check);
+$('timer').onclick=()=>{end=0;clearInterval(tick);$('timer').hidden=true};
+function render(){
+ day=draft.day||day||nextDay();
+ document.documentElement.style.setProperty('--c',day==='A'?'var(--a)':'var(--b)');
+ $('tabs').replaceChildren(...['Train','Progress','History','Plan'].map(n=>{const b=el('button',{textContent:n,onclick:()=>{tab=n;msg='';render()}});b.setAttribute('aria-pressed',tab===n);return b}));
+ const v=$('view');v.replaceChildren();
+ ({Train:train,Progress:progress,History:hist,Plan:plan})[tab](v);
+}
+function train(v){
+ const days=['A','B'].map(d=>{const b=el('button',{className:'grow',textContent:'Day '+d+(d===nextDay()?' (next)':''),onclick:()=>{if(d===day)return;if(Object.keys(draft.v||{}).length){msg='Save or clear this workout before switching days.'}else{day=d;draft={}}render()}});b.setAttribute('aria-pressed',day===d);return b});
+ const date=el('input',{type:'date',value:draft.date||today(),onchange:e=>{draft.date=e.target.value;save('ll-draft',draft)}});
+ date.setAttribute('aria-label','Workout date');
+ const u=el('button',{textContent:unit,title:'Switch kg or lb label',onclick:()=>{unit=unit==='kg'?'lb':'kg';save('ll-unit',unit);render()}});
+ v.append(el('div',{className:'row'},...days),el('div',{className:'row',style:'margin-top:8px'},date,u),el('p',{className:'tip',textContent:msg}));
+ P[day].forEach(({name,n,lo,hi,type,rest:sec,note})=>{
+  const prev=lastSets(name),m=type===M,cnt=planned(name,n),restFor=sec||(cnt>=3?180:120),up=prev&&prev.length>=cnt&&prev.every(x=>x.r>=hi&&(!m||x.r2>=hi)),inc=unit==='kg'?2.5:5;
+  const c=el('section',{},el('h2',{textContent:name}),el('small',{textContent:m?`${cnt} × (${lo}–${hi} + ${lo}–${hi}), 15s mini-rest, rest ${clock(restFor)}`:`${cnt} × ${lo}–${hi}, rest ${clock(restFor)}`+(note?'. '+note:'')}),el('div',{style:'font-weight:600;font-size:1.1rem;margin-top:4px',textContent:prev?`Heaviest last time: ${Math.max(...prev.map(x=>x.w))} ${unit}`:''}),el('div',{className:'mute',textContent:prev?'Last: '+fmt(prev):'First time: pick a comfortable weight'}));
+  if(up)c.append(el('div',{className:'tip',textContent:`Top of range on every set. Add weight today. Copy last adds ${inc} ${unit}.`}));
+  const sum=el('div',{className:'mute'}),live=()=>{let reps=0,vol=0;for(let i=0;i<cnt;i++){const g=k=>+(draft.v?.[`${name}|${i}|${k}`]||0),x=g('r')+g('r2');reps+=x;vol+=x*g('w')}sum.textContent=reps?`Today: ${reps} reps, ${Math.round(vol).toLocaleString()} ${unit} volume`:''};
+  const keys=m?['w','r','r2']:['w','r'];
+  for(let i=0;i<cnt;i++){
+   const row=el('div',{className:'set'},el('small',{textContent:'Set '+(i+1)}));row.style.setProperty('--n',keys.length);
+   keys.forEach(k=>{const id=`${name}|${i}|${k}`,label=k==='w'?unit:k==='r'?'reps':'+ reps';
+    const inp=el('input',{type:'number',min:0,step:'any',inputMode:k==='w'?'decimal':'numeric',value:draft.v?.[id]??'',placeholder:prev?.[i]?.[k]??label,oninput:e=>{draft.day=day;draft.date=date.value;draft.v??={};if(e.target.value==='')delete draft.v[id];else draft.v[id]=e.target.value;save('ll-draft',draft);live()}});
+    inp.setAttribute('aria-label',`${name} set ${i+1} ${label}`);row.append(inp)});
+   c.append(row)}
+  const btns=el('div',{className:'row',style:'margin-top:8px'});
+  if(m)btns.append(el('button',{className:'grow',textContent:'15s mini-rest',onclick:()=>rest(15)}));
+  btns.append(el('button',{className:'grow',textContent:'Rest '+clock(restFor),onclick:()=>rest(restFor)}));
+  const setN=k=>{draft.day=day;draft.n??={};draft.n[name]=k;for(const id in draft.v||{}){const[e,i]=id.split('|');if(e===name&&+i>=k)delete draft.v[id]}save('ll-draft',draft);render()};
+  const more=el('div',{className:'row',style:'margin-top:8px'},el('button',{className:'grow',textContent:'− Set',disabled:cnt<=1,onclick:()=>setN(cnt-1)}),el('button',{className:'grow',textContent:'+ Set',disabled:cnt>=8,onclick:()=>setN(cnt+1)}));
+  if(prev)more.append(el('button',{className:'grow',textContent:'Copy last',onclick:()=>{draft.day=day;draft.v??={};prev.slice(0,cnt).forEach((x,i)=>keys.forEach(k=>draft.v[`${name}|${i}|${k}`]=String(k==='w'&&up&&x.w?+(x.w+inc).toFixed(1):x[k]??0)));save('ll-draft',draft);render()}}));
+  live();c.append(sum,btns,more);v.append(c)});
+ v.append(el('small',{textContent:'Grey numbers show last time and are not saved unless you type them.'}),
+  el('button',{className:'big',textContent:'Save workout',onclick:finish}),
+  el('button',{textContent:'Clear entries',style:'margin-top:8px',onclick:()=>{draft={};msg='';save('ll-draft',draft);render()}}));
+}
+async function finish(){
+ const ex={};
+ for(const{name,n,type}of P[day]){const sets=[];for(let i=0;i<planned(name,n);i++){const g=k=>draft.v?.[`${name}|${i}|${k}`];if(g('r')===undefined){if(g('w')!==undefined){msg=`${name}, set ${i+1}: add the reps, then save.`;render();return}continue}const x={w:+(g('w')||0),r:+g('r')};if(type===M)x.r2=+(g('r2')||0);sets.push(x)}if(sets.length)ex[name]=sets}
+ if(!Object.keys(ex).length){msg='Enter reps for at least one set, then save.';render();return}
+ const log={id:draft.id||'w'+Date.now(),date:draft.date||today(),day,unit,ex};
+ const old=logs.find(l=>l.id===log.id);if(old)for(const[k,x]of Object.entries(old.ex))if(!P[day].some(e=>e.name===k))ex[k]=inUnit(x,old.unit);
+ const before=logs.filter(l=>l.id!==log.id);
+ const prs=P[day].filter(({name:n,type:t})=>{const h=before.filter(l=>l.ex[n]);return ex[n]&&h.length&&score(ex[n],t===M)>Math.max(...h.map(l=>score(inUnit(l.ex[n],l.unit),t===M)))+.05}).map(x=>x.name);
+ undo={log,old,draft:{...draft,day,date:log.date}};
+ logs=[...before,log];const ok=save('ll-logs',logs);draft={};save('ll-draft',draft);day=null;tab='Progress';msg='Workout saved.'+(prs.length?' New best: '+prs.join(', ')+'.':'');render();
+ if(col){try{await col.doc(log.id).set(log)}catch{msg='Could not sync that workout. It is only on this device.';render()}}
+ else if(!ok){msg='This browser cannot store data, so the workout will be lost on close.';render()}
+}
+async function undoSave(){const{log,old,draft:d}=undo;logs=logs.filter(l=>l.id!==log.id);if(old)logs.push(old);save('ll-logs',logs);draft=d;save('ll-draft',draft);undo=null;tab='Train';msg='Save undone.';render();
+ if(col){try{old?await col.doc(old.id).set(old):await col.doc(log.id).delete()}catch{msg='Could not undo on your account. Check History.';render()}}}
+function savePlan(){save('ll-plan',P);col?.doc('config').set({id:'config',P}).catch(()=>{msg='Plan saved on this device only.';render()})}
+function plan(v){
+ v.append(el('p',{className:'tip',textContent:msg}),el('small',{textContent:'Rest “Auto” is 3 min for 3 or more sets, 2 min for fewer.'}));
+ ['A','B'].forEach(d=>{v.append(el('h2',{textContent:'Day '+d}));
+  P[d].forEach((e,i)=>{
+   const field=(label,key,node)=>{node.value=e[key];node.setAttribute('aria-label',`${e.name} ${label}`);node.onchange=async()=>{let val=node.value;
+     if(key==='name'){val=val.replace(/[|,"]/g,'').trim().replace(/^[=+@-]+/,'');if(!val||[...P.A,...P.B].some(x=>x!==e&&x.name===val)||logs.some(l=>val!==e.name&&l.ex[val])){msg='Use a new, unused name.';render();return}
+      const from=e.name;for(const l of logs)if(l.ex[from]){l.ex[val]=l.ex[from];delete l.ex[from];col?.doc(l.id).set(l).catch(()=>{})}save('ll-logs',logs)}
+     else if(key!=='type'&&key!=='note')val=Math.max(key==='rest'?0:1,Math.min(key==='n'?8:600,Math.round(+val)||0));
+     e[key]=val;if(e.lo>e.hi)e.hi=e.lo;msg='';savePlan();render()};return el('label',{className:'grow'},el('small',{textContent:label}),node)};
+   const pick=o=>el('select',{},...o.map(([value,textContent])=>el('option',{value,textContent})));
+   const move=(t,k,off)=>el('button',{textContent:t,disabled:off,onclick:()=>{[P[d][i],P[d][i+k]]=[P[d][i+k],P[d][i]];savePlan();render()}});
+   const del=el('button',{textContent:'Remove',onclick:()=>{if(del.textContent==='Remove'){del.textContent='Tap again';return}P[d].splice(i,1);savePlan();render()}});
+   const num=()=>el('input',{type:'number'}),row=(...k)=>el('div',{className:'row'},...k);
+   v.append(el('section',{},row(field('name','name',el('input'))),row(field('sets','n',num()),field('min reps','lo',num()),field('max reps','hi',num())),
+    row(field('set type','type',pick([[S,'Straight'],[M,'Cluster']])),field('rest','rest',pick([[0,'Auto'],[180,'3:00'],[120,'2:00'],[90,'1:30']]))),row(field('weight note','note',el('input'))),
+    row(move('↑',-1,i===0),move('↓',1,i===P[d].length-1),del)))});
+  v.append(el('button',{className:'big',textContent:'Add exercise to Day '+d,onclick:()=>{let k=1;while([...P.A,...P.B].some(x=>x.name==='New exercise '+k))k++;P[d].push(obj(['New exercise '+k,3,8,12,S,0,'']));savePlan();render()}}))});
+ const reset=el('button',{textContent:'Reset to default',style:'margin-top:16px',onclick:()=>{if(reset.textContent[0]!=='T'){reset.textContent='Tap again to reset the plan';return}P=defaults();savePlan();render()}});
+ v.append(reset);
+}
+async function backup(){try{await dl.save({filename:`lift-log-backup-${today()}.json`,data:JSON.stringify({logs,P})})}catch{msg='Backup did not finish.';render()}}
+async function restore(file){try{const b=JSON.parse(await file.text());const ok=b.logs.filter(l=>/^w\d+$/.test(l.id)&&/^[AB]$/.test(l.day)&&/^\d{4}-\d\d-\d\d$/.test(l.date)&&Object.values(l.ex).every(Array.isArray));
+ const ids=new Set(ok.map(l=>l.id));logs=[...logs.filter(l=>!ids.has(l.id)),...ok];save('ll-logs',logs);if(b.P?.A&&b.P?.B){P=b.P;savePlan()}for(const l of ok)await col?.doc(l.id).set(l);msg=`Restored ${ok.length} workouts.`}catch{msg='Could not restore all of that file.'}render()}
+let dl={save:async({filename,data})=>{const f=new File([data],filename,{type:'application/json'});
+ if(navigator.canShare?.({files:[f]}))return navigator.share({files:[f]});
+ const a=el('a',{href:URL.createObjectURL(f),download:filename});document.body.append(a);a.click();a.remove()}};
+async function exportCsv(){
+ const rows=[['Date','Day','Exercise','Set','Weight','Unit','Reps','Extra reps','Volume']];
+ sorted().forEach(l=>Object.entries(l.ex).forEach(([n,sets])=>sets.forEach((x,i)=>rows.push([l.date,l.day,n,i+1,x.w,l.unit||unit,x.r,x.r2??'',+volume([x]).toFixed(1)]))));
+ try{await dl.save({filename:`lift-log-${today()}.csv`,data:'\ufeff'+rows.map(r=>r.join(',')).join('\r\n')})}catch{msg='Export did not finish. Try again.';render()}
+}
+function chart(c,vals){
+ const min=Math.min(...vals),span=Math.max(...vals)-min||1;
+ const pts=vals.map((y,i)=>[vals.length<2?150:8+i*284/(vals.length-1),70-(y-min)/span*60]);
+ c.insertAdjacentHTML('beforeend',`<svg viewBox="0 0 300 80" role="img" aria-label="Trend chart"><polyline fill="none" stroke="var(--c)" stroke-width="3" points="${pts.join(' ')}"/>${pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--c)"/>`).join('')}</svg>`);
+}
+function progress(v){
+ const s=sorted(),mon=new Date();mon.setDate(mon.getDate()-(mon.getDay()+6)%7);
+ const wk=s.filter(l=>l.date>=new Date(mon-mon.getTimezoneOffset()*6e4).toISOString().slice(0,10)).length;
+ v.append(el('p',{className:'tip',textContent:msg}),...(undo?[el('button',{textContent:'Undo save',onclick:undoSave})]:[]),el('section',{},el('h2',{textContent:`${s.length} workouts logged, ${wk} this week`}),el('small',{textContent:s.length?`Since ${s[0].date}. Next up: Day ${nextDay()}.`:'Save your first workout and your trends appear here.'})));
+ const total=l=>Object.values(l.ex).reduce((t,x)=>t+volume(inUnit(x,l.unit)),0);
+ ['A','B'].forEach(d=>{const h=s.filter(l=>l.day===d);if(!h.length)return;const c=el('section',{},el('h2',{textContent:`Day ${d} total lifted`}),el('div',{textContent:`Latest: ${Math.round(total(h.at(-1))).toLocaleString()} ${unit}`}),el('small',{textContent:'Weight × reps across all sets'}));chart(c,h.map(total));v.append(c)});
+ [...new Set([...P.A,...P.B].map(e=>e.name).concat(s.flatMap(l=>Object.keys(l.ex))))].forEach(name=>{
+  const h=s.filter(l=>l.ex[name]);if(!h.length)return;
+  const m=h.some(l=>l.ex[name].some(x=>x.r2!=null)),sets=h.map(l=>inUnit(l.ex[name],l.unit)),vals=sets.map(x=>score(x,m));
+  const first=vals[0],now=vals.at(-1),d=now-first;
+  const bw=h.every(l=>l.ex[name].every(x=>!x.w));
+  const what=bw?'Best reps':m?`Top weight (${unit})`:`Estimated 1-rep max (${unit})`;
+  const c=el('section',{},el('h2',{textContent:name}),el('div',{textContent:`${what}: ${+now.toFixed(1)}`}),el('small',{className:d>0?'tip':'',textContent:h.length<2?'One more session to show a trend':`${d>=0?'+':''}${+d.toFixed(1)} since ${h[0].date}. Best ${+Math.max(...vals).toFixed(1)}.`}));
+  c.append(el('div',{className:'mute',textContent:`Last session: ${sets.at(-1).length} sets, ${Math.round(volume(sets.at(-1))).toLocaleString()} ${unit} volume`}));chart(c,vals);
+  v.append(c)});
+}
+function hist(v){
+ 
+ v.append(el('p',{className:'tip',textContent:msg}));
+ if(dl)v.append(el('button',{textContent:'Backup (JSON)',onclick:backup}));
+ v.append(el('label',{},el('small',{textContent:' Restore from backup: '}),el('input',{type:'file',accept:'.json',onchange:e=>e.target.files[0]&&restore(e.target.files[0])})));
+ if(!logs.length)v.append(el('p',{textContent:'No workouts yet. Log one in the Train tab.'}));
+ sorted().reverse().forEach(l=>{
+  const del=el('button',{textContent:'Delete',onclick:async()=>{if(del.textContent==='Delete'){del.textContent='Tap again to delete';return}
+   if(col){try{await col.doc(l.id).delete()}catch{del.textContent='Delete failed, try again';return}}
+   logs=logs.filter(x=>x.id!==l.id);save('ll-logs',logs);render()}});
+  v.append(el('section',{},el('h2',{textContent:`${l.date}, Day ${l.day}`}),...Object.entries(l.ex).map(([n,s])=>el('div',{},n+': ',el('small',{textContent:fmt(s)+' '+(l.unit||'')}))),del,' ',el('button',{textContent:'Edit',onclick:()=>{if(Object.keys(draft.v||{}).length){msg='Save or clear your current workout first.';render();return}
+   draft={id:l.id,day:l.day,date:l.date,v:{},n:{}};for(const[n,sets]of Object.entries(l.ex)){const base=(P[l.day].find(x=>x.name===n)?.n||1);draft.n[n]=Math.max(base,sets.length);inUnit(sets,l.unit).forEach((x,i)=>['w','r','r2'].forEach(k=>{if(x[k]!=null)draft.v[`${n}|${i}|${k}`]=String(x[k])}))}
+   save('ll-draft',draft);tab='Train';msg='Editing '+l.date+'. Save to update it.';render()}})))});
+}
+render();
+(async()=>{
+ const local=()=>$('status').textContent='Saved on this device only.';
+ window.claude?.use('downloads').then(d=>{dl=d;if(tab==='History')render()});
+ const timer=setTimeout(local,10000);
+ try{
+  const db=await window.claude?.use('db'),user=await window.claude?.use('user');
+  if(!db||!user){clearTimeout(timer);return local()}
+  const c=db.collection('data/users/'+await user.id());
+  let first=true;
+  c.onSnapshot(q=>{clearTimeout(timer);
+   const all=q.docs.map(d=>({...d.data()})),remote=all.filter(x=>x.id!=='config'),cfg=all.find(x=>x.id==='config');
+   if(cfg){P=cfg.P;save('ll-plan',P)}else if(!q.metadata?.fromCache&&load('ll-plan',null))c.doc('config').set({id:'config',P}).catch(()=>{});
+   if(first&&!q.metadata?.fromCache){first=false;const ids=new Set(remote.map(x=>x.id));logs.filter(x=>!ids.has(x.id)&&!x.synced).forEach(x=>{remote.push(x);c.doc(x.id).set(x).catch(()=>{})})}
+   else if(q.metadata?.fromCache&&!remote.length)return;
+   col=c;logs=remote.map(x=>({...x,synced:true}));save('ll-logs',logs);$('status').textContent='Synced to your account.';
+   if(!document.activeElement?.matches('input,select'))render();
+  },()=>{clearTimeout(timer);local()});
+  col=c;
+ }catch{clearTimeout(timer);local()}
+})();
+navigator.serviceWorker?.register('sw.js');
+navigator.storage?.persist?.();
+</script>
